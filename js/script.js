@@ -94,6 +94,22 @@ function fill(d){
 function load(){try{const s=localStorage.getItem('cms_db');if(s)return fill(JSON.parse(s))}catch(e){}return seed()}
 function save(){try{localStorage.setItem('cms_db',JSON.stringify(db))}catch(e){}}
 try{const th=localStorage.getItem('crewly_theme');if(th)document.documentElement.dataset.theme=th}catch(e){}
+const ENV=window.__ENV__||{};
+const sb=(window.supabase&&ENV.SUPABASE_URL&&ENV.SUPABASE_ANON_KEY)?window.supabase.createClient(ENV.SUPABASE_URL,ENV.SUPABASE_ANON_KEY):null;
+let sbState={status:sb?'checking':'unconfigured',detail:sb?'Checking Supabase...':'Add credentials in .env and run node scripts/sync-env.js'};
+async function checkSupabase(){
+  if(!sb){sbState={status:'unconfigured',detail:'No SUPABASE_URL / SUPABASE_ANON_KEY loaded.'};return sbState}
+  try{
+    const h=await fetch(`${ENV.SUPABASE_URL}/auth/v1/health`,{headers:{apikey:ENV.SUPABASE_ANON_KEY}});
+    if(!h.ok){sbState={status:'offline',detail:`Auth health returned HTTP ${h.status}`};return sbState}
+    const {error}=await sb.from('employees').select('id',{count:'exact',head:true});
+    if(!error){sbState={status:'connected',detail:'Connected to Supabase & public.employees schema is live.'}}
+    else if(error.code==='PGRST205'||/schema cache|does not exist/i.test(error.message||'')){sbState={status:'no-schema',detail:'API reachable, but tables not found. Run supabase/schema.sql in SQL Editor.'}}
+    else{sbState={status:'connected',detail:`Connected (${error.message})`}}
+  }catch(e){sbState={status:'offline',detail:e.message||'Network error'}}
+  return sbState;
+}
+checkSupabase();
 db=load();save();
 
 function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>t.style.display='none',2400)}
@@ -760,7 +776,16 @@ function users(el){
 
 /* ===== Backup ===== */
 function backup(el){
-  el.innerHTML=`<div class="card"><h3>Backup &amp; Restore</h3>
+  const sbBadge=sbState.status==='connected'?badge('Connected','ok'):sbState.status==='no-schema'?badge('Schema Missing','warn'):sbState.status==='unconfigured'?badge('Not Configured','mut'):badge('Offline','bad');
+  el.innerHTML=`<div class="card">
+    <div class="card-head"><h3>Supabase Connection</h3>${sbBadge}</div>
+    <p style="color:var(--mut);margin-top:0">${esc(sbState.detail)}</p>
+    <div class="row">
+      <button id="sbTest" class="ghost">Test Connection</button>
+      ${ENV.SUPABASE_URL?`<span class="pill">${esc(ENV.SUPABASE_URL)}</span>`:''}
+    </div>
+  </div>
+  <div class="card"><h3>Backup &amp; Restore</h3>
     <p style="color:var(--mut);margin-top:0">Export your workspace JSON for safekeeping, or paste a saved backup to restore all company data.</p>
     <textarea id="bk" rows="10" spellcheck="false" placeholder="Click 'Create Backup' to generate JSON..."></textarea>
     <div class="row" style="margin-top:12px">
@@ -770,6 +795,7 @@ function backup(el){
       <button class="danger-soft" id="rd">Reset Demo Data</button>
     </div>
   </div>`;
+  $('#sbTest',el).onclick=async()=>{toast('Testing Supabase...');await checkSupabase();toast(sbState.detail);backup(el)};
   $('#mk',el).onclick=()=>{$('#bk',el).value=JSON.stringify(db,null,2);toast('Backup created')};
   $('#cp',el).onclick=()=>{$('#bk',el).select();try{document.execCommand('copy');toast('Copied to clipboard')}catch(e){toast('Select and copy manually')}};
   $('#rs',el).onclick=()=>{try{const d=JSON.parse($('#bk',el).value);if(!d.emps||!d.users)throw 0;db=fill(d);save();me=db.users.find(u=>u.u===me.u)||db.users[0];toast('Data restored');render()}catch(e){toast('Invalid backup JSON')}};

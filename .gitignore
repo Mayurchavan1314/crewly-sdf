@@ -1,0 +1,11 @@
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Generated runtime config (if used)
+js/env.js
+
+# OS & editor
+.DS_Store
+Thumbs.db
